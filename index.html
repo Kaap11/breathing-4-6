@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ademhalingsoefening</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #0d1117;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        h1 {
+            font-size: 2rem;
+            font-weight: 700;
+            margin-bottom: 0.5rem;
+        }
+        
+        .subtitle {
+            color: #8b949e;
+            font-size: 0.875rem;
+            margin-bottom: 2rem;
+        }
+        
+        canvas {
+            border-radius: 1rem;
+            margin-bottom: 2rem;
+            display: block;
+        }
+        
+        .controls {
+            display: flex;
+            gap: 0.75rem;
+            margin-bottom: 1.5rem;
+        }
+        
+        button {
+            padding: 0.75rem 1.75rem;
+            border: none;
+            border-radius: 0.75rem;
+            font-weight: 600;
+            font-size: 0.875rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        button:disabled {
+            background: #444c56;
+            color: #6e7681;
+            cursor: not-allowed;
+        }
+        
+        .start-btn {
+            background: #1f6feb;
+            color: white;
+        }
+        
+        .start-btn:hover:not(:disabled) {
+            background: #388bfd;
+        }
+        
+        .stop-btn {
+            background: #da3633;
+            color: white;
+        }
+        
+        .stop-btn:hover:not(:disabled) {
+            background: #f85149;
+        }
+        
+        .volume-control {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            background: #161b22;
+            padding: 0.75rem 1.25rem;
+            border-radius: 0.75rem;
+        }
+        
+        .music-toggle {
+            padding: 0.5rem 0.75rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            background: #1f6feb;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+        
+        .music-toggle.off {
+            background: #444c56;
+            color: #8b949e;
+        }
+        
+        input[type="range"] {
+            width: 7rem;
+            accent-color: #1f6feb;
+        }
+        
+        .volume-label {
+            color: #8b949e;
+            font-size: 0.875rem;
+            width: 2rem;
+        }
+        
+        .loading {
+            color: #8b949e;
+            font-size: 0.875rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Ademhalingsoefening</h1>
+    <p class="subtitle">4 tellen inademen · 6 tellen uitademen</p>
+    
+    <canvas id="canvas" width="500" height="500"></canvas>
+    
+    <div class="controls">
+        <button id="startBtn" class="start-btn">▶ Start</button>
+        <button id="stopBtn" class="stop-btn" disabled>■ Stop</button>
+    </div>
+    
+    <div class="volume-control">
+        <button id="musicToggle" class="music-toggle">🎵 Muziek aan</button>
+        <input type="range" id="volumeSlider" min="0" max="100" value="60">
+        <span class="volume-label">60%</span>
+    </div>
+    
+    <p id="loadingStatus" class="loading">Muziek laden...</p>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const musicToggle = document.getElementById('musicToggle');
+        const volumeSlider = document.getElementById('volumeSlider');
+        const volumeLabel = document.querySelector('.volume-label');
+        const loadingStatus = document.getElementById('loadingStatus');
+        
+        const CYCLE = 8.5;
+        const INHALE_TIME = 3.4;
+        const EXHALE_TIME = 5.1;
+        const MIN_SIZE = 100;
+        const MAX_SIZE = 280;
+        
+        let isRunning = false;
+        let musicEnabled = true;
+        let startTime = null;
+        let animationId = null;
+        let audioContext = null;
+        let audioBuffer = null;
+        let audioSource = null;
+        let gainNode = null;
+        
+        const easeInOut = (p) => p < 0.5 ? 2 * p * p : -1 + (4 - 2 * p) * p;
+        
+        // Laad audio bij opstarten
+        async function loadAudio() {
+            try {
+                const response = await fetch('4_6_final.wav');
+                const arrayBuffer = await response.arrayBuffer();
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                loadingStatus.style.display = 'none';
+                startBtn.disabled = false;
+            } catch (error) {
+                console.error('Fout bij laden audio:', error);
+                loadingStatus.textContent = 'Muziek kon niet laden (gebruik zonder muziek)';
+                startBtn.disabled = false;
+            }
+        }
+        
+        function drawStatic() {
+            const w = canvas.width;
+            const h = canvas.height;
+            
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, w, h);
+            
+            const gradient = ctx.createRadialGradient(w/2 - 20, h/2 - 20, 0, w/2, h/2, MIN_SIZE/2);
+            gradient.addColorStop(0, 'rgba(140,200,255,0.9)');
+            gradient.addColorStop(1, 'rgba(40,100,220,0.8)');
+            
+            ctx.beginPath();
+            ctx.arc(w/2, h/2, MIN_SIZE/2, 0, Math.PI * 2);
+            ctx.fillStyle = gradient;
+            ctx.fill();
+            
+            ctx.fillStyle = 'white';
+            ctx.textAlign = 'center';
+            ctx.font = '600 20px system-ui, sans-serif';
+            ctx.fillText('Klaar om te starten', w/2, h/2 - 22);
+            ctx.font = '700 56px system-ui, sans-serif';
+            ctx.fillText('▶', w/2, h/2 + 30);
+        }
+        
+        function drawFrame(t) {
+            const w = canvas.width;
+            const h = canvas.height;
+            
+            let size, phase, remaining, progress;
+            
+            if (t < INHALE_TIME) {
+                const p = t / INHALE_TIME;
+                size = MIN_SIZE + (MAX_SIZE - MIN_SIZE) * easeInOut(p);
+                phase = 'Inademen';
+                remaining = Math.ceil(4 - (p * 4));
+                progress = p;
+            } else {
+                const p = (t - INHALE_TIME) / EXHALE_TIME;
+                size = MAX_SIZE - (MAX_SIZE - MIN_SIZE) * easeInOut(p);
+                phase = 'Uitademen';
+                remaining = Math.ceil(6 - (p * 6));
+                progress = p;
+            }
+            
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, w, h);
+            
+            // Glow
+            const glowGradient = ctx.createRadialGradient(w/2, h/2, size/2 - 10, w/2, h/2, size/2 + 60);
+            glowGradient.addColorStop(0, phase === 'Inademen' ? 'rgba(80,160,255,0.25)' : 'rgba(120,220,180,0.2)');
+            glowGradient.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.beginPath();
+            ctx.arc(w/2, h/2, size/2 + 60, 0, Math.PI * 2);
+            ctx.fillStyle = glowGradient;
+            ctx.fill();
+            
+            // Progress ring
+            ctx.beginPath();
+            ctx.arc(w/2, h/2, size/2 + 20, -Math.PI/2, -Math.PI/2 + progress * 2 * Math.PI);
+            ctx.strokeStyle = phase === 'Inademen' ? 'rgba(100,180,255,0.8)' : 'rgba(120,220,180,0.8)';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            
+            // Cirkel
+            const circleGradient = ctx.createRadialGradient(w/2 - size*0.15, h/2 - size*0.15, 0, w/2, h/2, size/2);
+            if (phase === 'Inademen') {
+                circleGradient.addColorStop(0, 'rgba(140,200,255,0.95)');
+                circleGradient.addColorStop(1, 'rgba(40,100,220,0.85)');
+            } else {
+                circleGradient.addColorStop(0, 'rgba(160,240,210,0.95)');
+                circleGradient.addColorStop(1, 'rgba(30,160,120,0.85)');
+            }
+            ctx.beginPath();
+            ctx.arc(w/2, h/2, size/2, 0, Math.PI * 2);
+            ctx.fillStyle = circleGradient;
+            ctx.fill();
+            
+            // Tekst
+            ctx.fillStyle = 'rgba(255,255,255,0.95)';
+            ctx.textAlign = 'center';
+            ctx.font = '600 20px system-ui, sans-serif';
+            ctx.fillText(phase, w/2, h/2 - 22);
+            ctx.font = '700 56px system-ui, sans-serif';
+            ctx.fillText(remaining === 0 ? 1 : remaining, w/2, h/2 + 30);
+        }
+        
+        function animate() {
+            const elapsed = (performance.now() - startTime) / 1000;
+            drawFrame(elapsed % CYCLE);
+            animationId = requestAnimationFrame(animate);
+        }
+        
+        function startExercise() {
+            isRunning = true;
+            startTime = performance.now();
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            
+            animate();
+            
+            if (musicEnabled && audioBuffer && audioContext) {
+                audioSource = audioContext.createBufferSource();
+                audioSource.buffer = audioBuffer;
+                audioSource.loop = true;
+                
+                gainNode = audioContext.createGain();
+                gainNode.gain.value = volumeSlider.value / 100;
+                
+                audioSource.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+                audioSource.start(0);
+            }
+        }
+        
+        function stopExercise() {
+            isRunning = false;
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+            }
+            
+            if (audioSource) {
+                audioSource.stop();
+                audioSource = null;
+            }
+            
+            drawStatic();
+        }
+        
+        startBtn.addEventListener('click', startExercise);
+        stopBtn.addEventListener('click', stopExercise);
+        
+        musicToggle.addEventListener('click', () => {
+            musicEnabled = !musicEnabled;
+            musicToggle.textContent = musicEnabled ? '🎵 Muziek aan' : '🔇 Muziek uit';
+            musicToggle.classList.toggle('off', !musicEnabled);
+            
+            if (gainNode) {
+                gainNode.gain.value = musicEnabled ? volumeSlider.value / 100 : 0;
+            }
+        });
+        
+        volumeSlider.addEventListener('input', (e) => {
+            const value = e.target.value;
+            volumeLabel.textContent = value + '%';
+            if (gainNode && musicEnabled) {
+                gainNode.gain.value = value / 100;
+            }
+        });
+        
+        // Start
+        loadAudio();
+        drawStatic();
+    </script>
+</body>
+</html>
